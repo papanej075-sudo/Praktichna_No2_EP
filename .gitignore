@@ -1,0 +1,17 @@
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+.vs/
+.idea/
+*.user
+*.suo
+[Ll]og/
+[Ll]ogs/
+.DS_Store
+Thumbs.db
+desktop.ini
+group_data.json
+lab_system_data.json
+port_log.txt
+large_report.txt
