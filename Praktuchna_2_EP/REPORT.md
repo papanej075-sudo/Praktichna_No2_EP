@@ -109,13 +109,18 @@ _log.AppendLine(details);
 
 **Репозиторій:** https://github.com/papanej075-sudo/Praktichna_No2_EP
 
-### Граф комітів
+### Граф комітів (`git log --oneline --graph --all`)
 
 ```
-git log --oneline --graph --all
+* 3f9a0a3 feat: JSON persistence for lab grades and port matrix state
+* 0e8ab3a docs: add REPORT.md and finalize PR2 documentation
+* f465105 feat: extended console menu and group-port integration
+* f541566 feat: add PortLogger with StringBuilder accumulation
+* f915e56 feat: implement 16x16 PortMatrix with 2D array
+* a2dd022 feat: implement Port class with 64-byte buffer and ICloneable
+* ca64c83 feat: add LabGrades byte array and lab methods to Student
+* bd419f5 chore: initialize university repo with Praktuchna_1_EP
 ```
-
-*(Скріншот графа додається після push — виконайте команду локально або перегляньте на GitHub)*
 
 ### Статистика гілок
 
@@ -123,6 +128,7 @@ git log --oneline --graph --all
 |----------|----------|
 | Feature-гілок | 7 |
 | Основних гілок | main, develop |
+| Усього комітів | 8 |
 | Тег | v2.0 |
 
 Коміти оформлені у форматі [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `docs:`, `refactor:`.
