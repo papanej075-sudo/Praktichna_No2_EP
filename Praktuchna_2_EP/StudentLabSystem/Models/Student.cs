@@ -4,322 +4,102 @@ using System.Text.RegularExpressions;
 
 namespace StudentLabSystem.Models;
 
+public enum StudentStatus { Active, AcademicLeave, Expelled, Graduated }
+
+public class GradeJournal
+{
+    private readonly Dictionary<string, double> _grades = new(StringComparer.OrdinalIgnoreCase);
+    public IReadOnlyDictionary<string, double> Grades => _grades;
+    public bool HasGrades => _grades.Count > 0;
+    public void SetGrade(string subject, double grade)
+    {
+        if (string.IsNullOrWhiteSpace(subject) || grade is < 0 or > 100) throw new ArgumentException();
+        _grades[subject.Trim()] = Math.Round(grade, 2);
+    }
+    public double RecalculateAverage() => _grades.Count == 0 ? 0 : Math.Round(_grades.Values.Average(), 2);
+    internal Dictionary<string, double> Export() => new(_grades);
+    internal void Import(Dictionary<string, double>? g)
+    {
+        _grades.Clear();
+        if (g is null) return;
+        foreach (var (k, v) in g) _grades[k] = Math.Round(v, 2);
+    }
+}
+
 public class Student : ICloneable
 {
     public const int LabCount = 10;
-
-    private string _fullName = string.Empty;
-    private DateTime _dateOfBirth;
-    private double _averageGrade;
-    private StudentStatus _status = StudentStatus.Active;
-    private string? _personalEmail;
-
-    private static readonly Regex EmailRegex = new(
-        @"^[^@\s]+@[^@\s]+\.[^@\s]+$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex EmailRx = new(@"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.Compiled);
 
     public required string RecordBookNumber { get; init; }
     public DateTime EnrollmentDate { get; init; } = DateTime.Today;
     public GradeJournal Journal { get; } = new();
-    public string Notes { get; set; } = string.Empty;
-
-    /// <summary>
-    /// Одновимірний масив оцінок за 10 лабораторних робіт.
-    /// </summary>
+    public string Notes { get; set; } = "";
     public byte[] LabGrades { get; } = new byte[LabCount];
-
-    /// <summary>
-    /// Прив'язка до порту (лабораторне місце). -1 — не прив'язано.
-    /// </summary>
     public int PortRow { get; private set; } = -1;
     public int PortCol { get; private set; } = -1;
 
-    [JsonIgnore]
-    public bool HasPortAssignment => PortRow >= 0 && PortCol >= 0;
+    private string _name = "";
+    private DateTime _birth;
+    private double _avg;
+    private StudentStatus _status = StudentStatus.Active;
+    private string? _email;
 
-    public string FullName
+    [JsonIgnore] public bool HasPort => PortRow >= 0;
+    public string FullName { get => _name; set { var t = value?.Trim() ?? ""; if (t.Length < 5) throw new ArgumentException(); _name = t; } }
+    public DateTime DateOfBirth { get => _birth; set => _birth = value.Date > DateTime.Today ? throw new ArgumentException() : value.Date; }
+    public double AverageGrade { get => _avg; private set => _avg = Math.Round(Math.Clamp(value, 0, 100), 2); }
+    public StudentStatus Status { get => _status; private set => _status = value; }
+    public string? PersonalEmail { get => _email; set { if (value is null || value.Trim() == "") _email = null; else if (!EmailRx.IsMatch(value.Trim())) throw new ArgumentException(); else _email = value.Trim(); } }
+
+    public static void ValidateRecordBookNumber(string n)
     {
-        get => _fullName;
-        set
-        {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                throw new ArgumentException("ПІБ не може бути порожнім.", nameof(value));
-            }
-
-            var trimmed = value.Trim();
-            if (trimmed.Length < 5)
-            {
-                throw new ArgumentException("ПІБ має містити щонайменше 5 символів.", nameof(value));
-            }
-
-            _fullName = trimmed;
-        }
+        var t = n?.Trim() ?? "";
+        if (t.Length != 8 || !t.All(char.IsDigit)) throw new ArgumentException("Залікова — 8 цифр.");
     }
 
-    public DateTime DateOfBirth
+    public void AddLabGrade(int lab, byte grade)
     {
-        get => _dateOfBirth;
-        set
-        {
-            if (value.Date > DateTime.Today)
-            {
-                throw new ArgumentException("Дата народження не може бути в майбутньому.", nameof(value));
-            }
-
-            if (CalculateAgeFrom(value) > 100)
-            {
-                throw new ArgumentException("Некоректна дата народження.", nameof(value));
-            }
-
-            _dateOfBirth = value.Date;
-        }
-    }
-
-    [JsonIgnore]
-    public int Age => CalculateAge();
-
-    public double AverageGrade
-    {
-        get => _averageGrade;
-        private set
-        {
-            if (value is < 0 or > 100)
-            {
-                throw new ArgumentOutOfRangeException(nameof(value), "Середній бал має бути від 0 до 100.");
-            }
-
-            _averageGrade = Math.Round(value, 2);
-        }
-    }
-
-    public StudentStatus Status
-    {
-        get => _status;
-        private set => _status = value;
-    }
-
-    public string? PersonalEmail
-    {
-        get => _personalEmail;
-        set
-        {
-            if (value is null)
-            {
-                _personalEmail = null;
-                return;
-            }
-
-            var trimmed = value.Trim();
-            if (trimmed.Length == 0)
-            {
-                _personalEmail = null;
-                return;
-            }
-
-            if (!EmailRegex.IsMatch(trimmed))
-            {
-                throw new ArgumentException("Некоректний формат email.", nameof(value));
-            }
-
-            _personalEmail = trimmed;
-        }
-    }
-
-    [JsonInclude]
-    public string Id => RecordBookNumber;
-
-    public static void ValidateRecordBookNumber(string number)
-    {
-        if (string.IsNullOrWhiteSpace(number))
-        {
-            throw new ArgumentException("Номер залікової не може бути порожнім.", nameof(number));
-        }
-
-        var trimmed = number.Trim();
-        if (trimmed.Length != 8 || !trimmed.All(char.IsDigit))
-        {
-            throw new ArgumentException("Номер залікової має бути 8-значним числом.", nameof(number));
-        }
-    }
-
-    public void AddLabGrade(int labNumber, byte grade)
-    {
-        if (labNumber is < 1 or > LabCount)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(labNumber), $"Номер лабораторної має бути від 1 до {LabCount}.");
-        }
-
-        if (grade > 100)
-        {
-            throw new ArgumentOutOfRangeException(nameof(grade), "Оцінка не може перевищувати 100.");
-        }
-
-        LabGrades[labNumber - 1] = grade;
+        if (lab is < 1 or > LabCount || grade > 100) throw new ArgumentOutOfRangeException();
+        LabGrades[lab - 1] = grade;
     }
 
     public double GetAverageLabGrade()
     {
-        var filled = LabGrades.Where(g => g > 0).ToArray();
-        return filled.Length == 0 ? 0 : Math.Round(filled.Average(g => (double)g), 2);
+        var g = LabGrades.Where(x => x > 0).ToArray();
+        return g.Length == 0 ? 0 : Math.Round(g.Average(x => (double)x), 2);
     }
 
-    /// <summary>
-    /// Сортування одновимірного масиву оцінок (за зростанням, ненульові спочатку).
-    /// </summary>
-    public byte[] GetSortedLabGrades()
-    {
-        var copy = (byte[])LabGrades.Clone();
-        Array.Sort(copy);
-        return copy;
-    }
-
-    public int GetCompletedLabCount() => LabGrades.Count(g => g > 0);
-
-    internal void LoadLabGrades(byte[]? grades)
-    {
-        if (grades is null || grades.Length != LabCount)
-        {
-            return;
-        }
-
-        Array.Copy(grades, LabGrades, LabCount);
-    }
-
-    internal byte[] GetLabGradesForSerialization() => (byte[])LabGrades.Clone();
-
-    public void AssignToPort(int row, int col)
-    {
-        PortRow = row;
-        PortCol = col;
-    }
-
-    public void ClearPortAssignment()
-    {
-        PortRow = -1;
-        PortCol = -1;
-    }
-
-    public void UpdateAverageGrade(double newGrade) => AverageGrade = newGrade;
-
-    public void SyncAverageFromJournal()
-    {
-        if (Journal.HasGrades)
-        {
-            AverageGrade = Journal.RecalculateAverage();
-        }
-    }
-
+    public byte[] GetSortedLabGrades() { var c = (byte[])LabGrades.Clone(); Array.Sort(c); return c; }
+    internal void LoadLabGrades(byte[]? g) { if (g?.Length == LabCount) Array.Copy(g, LabGrades, LabCount); }
+    internal byte[] ExportLabGrades() => (byte[])LabGrades.Clone();
+    public void AssignToPort(int r, int c) { PortRow = r; PortCol = c; }
+    public void UpdateAverageGrade(double v) => AverageGrade = v;
+    public void SyncAverageFromJournal() { if (Journal.HasGrades) AverageGrade = Journal.RecalculateAverage(); }
+    public void ChangeStatus(StudentStatus s) => Status = s;
     public bool IsExcellent() => AverageGrade >= 90;
     public bool IsFailing() => AverageGrade < 60;
-    public int CalculateAge() => CalculateAgeFrom(_dateOfBirth);
-
-    public int GetYearsToGraduation()
-    {
-        const int programYears = 4;
-        var graduationDate = EnrollmentDate.AddYears(programYears);
-        var remaining = graduationDate.Year - DateTime.Today.Year;
-        return graduationDate.Date < DateTime.Today ? 0 : Math.Max(0, remaining);
-    }
-
-    public void ChangeStatus(StudentStatus newStatus) => Status = newStatus;
 
     public void ShowDetailedInfo()
     {
         var sb = new StringBuilder();
         sb.AppendLine(new string('=', 50));
-        sb.AppendLine($"  Студент: {FullName}");
-        sb.AppendLine($"  Залікова: {RecordBookNumber}");
-        sb.AppendLine($"  Дата народження: {DateOfBirth:dd.MM.yyyy} (вік: {Age})");
-        sb.AppendLine($"  Email: {PersonalEmail ?? "—"}");
-        sb.AppendLine($"  Зараховано: {EnrollmentDate:dd.MM.yyyy}");
-        sb.AppendLine($"  Статус: {StatusToUkrainian(Status)}");
-        sb.AppendLine($"  Середній бал: {AverageGrade:F2}");
-        sb.AppendLine($"  До випуску (орієнт.): {GetYearsToGraduation()} р.");
-        sb.AppendLine($"  Відмінник: {(IsExcellent() ? "Так" : "Ні")}");
-        sb.AppendLine($"  Академ. заборгованість: {(IsFailing() ? "Так" : "Ні")}");
-
-        sb.AppendLine("  Лабораторні оцінки (масив):");
+        sb.AppendLine($"  {FullName} | {RecordBookNumber} | бал {AverageGrade:F2}");
+        sb.AppendLine($"  Лаб. середній: {GetAverageLabGrade():F2} | порт: {(HasPort ? $"({PortRow},{PortCol})" : "—")}");
         for (var i = 0; i < LabCount; i++)
-        {
-            var grade = LabGrades[i];
-            sb.Append("    ЛР").Append(i + 1).Append(": ");
-            sb.AppendLine(grade > 0 ? grade.ToString() : "—");
-        }
-
-        sb.Append("  Середній бал лабораторних: ").AppendLine(GetAverageLabGrade().ToString("F2"));
-        sb.Append("  Відсортований масив оцінок: ");
-        sb.AppendLine(string.Join(", ", GetSortedLabGrades().Where(g => g > 0)));
-
-        if (HasPortAssignment)
-        {
-            sb.AppendLine($"  Лабораторне місце: ряд {PortRow}, колонка {PortCol}");
-        }
-        else
-        {
-            sb.AppendLine("  Лабораторне місце: не прив'язано");
-        }
-
-        if (Journal.HasGrades)
-        {
-            sb.AppendLine("  Оцінки за предметами:");
-            foreach (var (subject, grade) in Journal.Grades)
-            {
-                sb.Append("    • ").Append(subject).Append(": ").AppendLine(grade.ToString("F2"));
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(Notes))
-        {
-            sb.Append("  Нотатки: ").AppendLine(Notes);
-        }
-
+            sb.AppendLine($"    ЛР{i + 1}: {(LabGrades[i] > 0 ? LabGrades[i].ToString() : "—")}");
         sb.AppendLine(new string('=', 50));
-        Console.Write(sb.ToString());
+        Console.Write(sb);
     }
-
-    public static string StatusToUkrainian(StudentStatus status) => status switch
-    {
-        StudentStatus.Active => "Активний",
-        StudentStatus.AcademicLeave => "Академічна відпустка",
-        StudentStatus.Expelled => "Відрахований",
-        StudentStatus.Graduated => "Випускник",
-        _ => status.ToString()
-    };
 
     public object Clone()
     {
-        var clone = new Student
-        {
-            RecordBookNumber = RecordBookNumber,
-            EnrollmentDate = EnrollmentDate,
-            FullName = FullName,
-            DateOfBirth = DateOfBirth,
-            PersonalEmail = PersonalEmail,
-            Notes = Notes
-        };
-        clone.UpdateAverageGrade(AverageGrade);
-        clone.ChangeStatus(Status);
-        clone.LoadLabGrades(GetLabGradesForSerialization());
-        clone.Journal.LoadGrades(Journal.GetGradesForSerialization());
-        if (HasPortAssignment)
-        {
-            clone.AssignToPort(PortRow, PortCol);
-        }
-
-        return clone;
-    }
-
-    private static int CalculateAgeFrom(DateTime birthDate)
-    {
-        var today = DateTime.Today;
-        var age = today.Year - birthDate.Year;
-        if (birthDate.Date > today.AddYears(-age))
-        {
-            age--;
-        }
-
-        return age;
+        var c = new Student { RecordBookNumber = RecordBookNumber, EnrollmentDate = EnrollmentDate, FullName = FullName, DateOfBirth = DateOfBirth, PersonalEmail = PersonalEmail, Notes = Notes };
+        c.UpdateAverageGrade(AverageGrade);
+        c.ChangeStatus(Status);
+        c.LoadLabGrades(ExportLabGrades());
+        c.Journal.Import(Journal.Export());
+        if (HasPort) c.AssignToPort(PortRow, PortCol);
+        return c;
     }
 }

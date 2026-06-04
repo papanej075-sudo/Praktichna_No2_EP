@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text;
-using StudentLabSystem.Exceptions;
 using StudentLabSystem.Logging;
 using StudentLabSystem.Models;
 using StudentLabSystem.Ports;
@@ -9,570 +8,185 @@ namespace StudentLabSystem;
 
 internal static class Program
 {
-    private const int PageSize = 10;
-    private const string DefaultDataFile = "lab_system_data.json";
+    const string DataFile = "lab_system_data.json";
+    static StudentGroup _g = DefaultGroup();
+    static readonly PortLogger _log = new();
 
-    private static StudentGroup _group = CreateDefaultGroup();
-    private static readonly PortLogger _portLogger = new();
-
-    private static void Main()
+    static void Main()
     {
-        Console.OutputEncoding = System.Text.Encoding.UTF8;
-        Console.InputEncoding = System.Text.Encoding.UTF8;
-
-        var header = new StringBuilder();
-        header.AppendLine("╔══════════════════════════════════════════════════════════╗");
-        header.AppendLine("║  Система управління групою + лабораторні порти (ПР №2)  ║");
-        header.AppendLine("╚══════════════════════════════════════════════════════════╝");
-        Console.Write(header.ToString());
-        Console.WriteLine($"Поточна група: {_group.Name} ({_group.Specialty}, {_group.Course} курс)");
-
-        var running = true;
-        while (running)
+        Console.OutputEncoding = Console.InputEncoding = System.Text.Encoding.UTF8;
+        Console.WriteLine("=== Система групи + лаб. порти (ПР №2) ===\nГрупа: " + _g.Name);
+        for (var run = true; run;)
         {
-            ShowMenu();
-            var choice = Console.ReadLine()?.Trim();
-
+            PrintMenu();
             try
             {
-                running = choice switch
+                run = (Console.ReadLine()?.Trim()) switch
                 {
-                    "1" => Run(AddOrRemoveStudentMenu),
-                    "2" => Run(ShowStudentsWithLabGrades),
-                    "3" => Run(InitializePortMatrix),
-                    "4" => Run(TogglePort),
-                    "5" => Run(WriteToPort),
-                    "6" => Run(ReadFromPort),
-                    "7" => Run(ShowPortMatrixState),
-                    "8" => Run(AssignStudentToPort),
-                    "9" => Run(SimulateLabWork),
-                    "10" => Run(ViewPortLog),
-                    "11" => Run(SearchMenu),
-                    "12" => Run(SaveLoadMenu),
-                    "13" => Run(ShowExtendedStatistics),
-                    "14" => Run(GenerateLargeReportMenu),
                     "0" => false,
-                    _ => RunInvalid()
+                    "1" => Cmd(CmdStudent),
+                    "2" => Cmd(CmdLabList),
+                    "3" => Cmd(() => { _g.PortMatrix.Initialize(); _log.Log("INIT", 0, "16x16"); Console.WriteLine("OK"); }),
+                    "4" => Cmd(CmdPortToggle),
+                    "5" => Cmd(CmdPortWrite),
+                    "6" => Cmd(CmdPortRead),
+                    "7" => Cmd(() => { _g.PortMatrix.EnsureInit(); Console.Write(_g.PortMatrix.GetFullMatrixState() + _g.PortMatrix.ScanMatrix()); }),
+                    "8" => Cmd(CmdAssign),
+                    "9" => Cmd(CmdLabSim),
+                    "10" => Cmd(() => { Console.Write(_log.GetFullLog()); if (Io.Ask("Зберегти port_log.txt? y/n") == "y") _log.SaveLogToFile(); }),
+                    "11" => Cmd(CmdSearch),
+                    "12" => Cmd(CmdSaveLoad),
+                    "13" => Cmd(CmdStats),
+                    "14" => Cmd(() => { var n = Io.Int("Записів", 120); var r = _log.GenerateLargeReport(n); Console.WriteLine(r[..Math.Min(1500, r.Length)]); _log.SaveLargeReport("large_report.txt", n); }),
+                    _ => Cmd(() => Console.WriteLine("Невірний пункт."))
                 };
             }
-            catch (IndexOutOfRangeException ex)
-            {
-                PrintError($"Індекс поза межами: {ex.Message}");
-            }
-            catch (PortException ex)
-            {
-                PrintError($"Помилка порту: {ex.Message}");
-            }
-            catch (Exception ex)
-            {
-                PrintError(ex.Message);
-            }
-
-            if (running)
-            {
-                Console.WriteLine("\nНатисніть Enter для продовження...");
-                Console.ReadLine();
-            }
-        }
-
-        Console.WriteLine("До побачення!");
-    }
-
-    private static bool Run(Action action)
-    {
-        action();
-        return true;
-    }
-
-    private static bool RunInvalid()
-    {
-        Console.WriteLine("Невірний пункт меню.");
-        return true;
-    }
-
-    private static void PrintError(string message)
-    {
-        Console.ForegroundColor = ConsoleColor.Red;
-        Console.WriteLine($"Помилка: {message}");
-        Console.ResetColor();
-    }
-
-    private static void ShowMenu()
-    {
-        var menu = new StringBuilder();
-        menu.AppendLine();
-        menu.AppendLine("┌────────────────────────────────────────────────────┐");
-        menu.AppendLine("│                      МЕНЮ ПР №2                    │");
-        menu.AppendLine("├────────────────────────────────────────────────────┤");
-        menu.AppendLine("│  1.  Додати / видалити студента                    │");
-        menu.AppendLine("│  2.  Студенти з оцінками лабораторних               │");
-        menu.AppendLine("│  3.  Ініціалізувати матрицю портів 16×16            │");
-        menu.AppendLine("│  4.  Відкрити / закрити порт                       │");
-        menu.AppendLine("│  5.  Записати дані в порт                          │");
-        menu.AppendLine("│  6.  Прочитати дані з порту                         │");
-        menu.AppendLine("│  7.  Стан матриці портів (форматоване)             │");
-        menu.AppendLine("│  8.  Прив'язати студента до порту                  │");
-        menu.AppendLine("│  9.  Симулювати лабораторну роботу                 │");
-        menu.AppendLine("│  10. Переглянути лог портів (StringBuilder)        │");
-        menu.AppendLine("│  11. Пошук порту / студента                        │");
-        menu.AppendLine("│  12. Зберегти / завантажити дані (JSON)            │");
-        menu.AppendLine("│  13. Статистика (лаб. бали, активні порти)         │");
-        menu.AppendLine("│  14. Згенерувати великий звіт (100+ записів)      │");
-        menu.AppendLine("│  0.  Вийти                                         │");
-        menu.AppendLine("└────────────────────────────────────────────────────┘");
-        menu.Append("Оберіть пункт: ");
-        Console.Write(menu.ToString());
-    }
-
-    private static StudentGroup CreateDefaultGroup()
-    {
-        var group = new StudentGroup
-        {
-            Name = "ІПЗ-21",
-            Specialty = "122 — Комп'ютерні науки",
-            Course = 2
-        };
-
-        var demo = new Student
-        {
-            RecordBookNumber = "12345678",
-            FullName = "Іваненко Петро Сергійович",
-            DateOfBirth = new DateTime(2004, 5, 15),
-            EnrollmentDate = new DateTime(2022, 9, 1),
-            PersonalEmail = "ivanenko@university.edu"
-        };
-        demo.UpdateAverageGrade(85);
-        demo.AddLabGrade(1, 90);
-        demo.AddLabGrade(2, 88);
-        group.AddStudent(demo);
-        return group;
-    }
-
-    private static void AddOrRemoveStudentMenu()
-    {
-        Console.WriteLine("\n1 — додати, 2 — видалити");
-        Console.Write("Оберіть: ");
-        switch (Console.ReadLine()?.Trim())
-        {
-            case "1":
-                AddStudent();
-                break;
-            case "2":
-                RemoveStudent();
-                break;
-            default:
-                throw new ArgumentException("Невірний вибір.");
+            catch (Exception ex) { Console.ForegroundColor = ConsoleColor.Red; Console.WriteLine("Помилка: " + ex.Message); Console.ResetColor(); }
+            if (run) { Console.WriteLine("\nEnter..."); Console.ReadLine(); }
         }
     }
 
-    private static void AddStudent()
+    static bool Cmd(Action a) { a(); return true; }
+
+    static void PrintMenu()
     {
-        Console.WriteLine("\n--- Додавання студента ---");
-        Console.Write("Номер залікової (8 цифр): ");
-        var recordBook = ReadRequiredLine();
-        Student.ValidateRecordBookNumber(recordBook);
-
-        if (_group.FindStudent(recordBook) is not null)
-        {
-            throw new InvalidOperationException("Студент уже існує.");
-        }
-
-        Console.Write("ПІБ: ");
-        var student = new Student
-        {
-            RecordBookNumber = recordBook,
-            FullName = ReadRequiredLine(),
-            DateOfBirth = ReadDate("Дата народження (dd.MM.yyyy): "),
-            EnrollmentDate = ReadOptionalDate("Дата зарахування (Enter — сьогодні): ") ?? DateTime.Today
-        };
-
-        Console.Write("Email (Enter — пропустити): ");
-        var email = Console.ReadLine()?.Trim();
-        if (!string.IsNullOrWhiteSpace(email))
-        {
-            student.PersonalEmail = email;
-        }
-
-        Console.Write("Середній бал (0-100): ");
-        student.UpdateAverageGrade(ReadDouble(0, 100));
-
-        _group.AddStudent(student);
-        Console.WriteLine($"Студента «{student.FullName}» додано.");
+        var m = new StringBuilder("\n1-дод/видал 2-лаб.оцінки 3-ініт матриця 4-відкр/закр порт\n");
+        m.Append("5-запис 6-читання 7-стан матриці 8-прив'язка 9-симуляція ЛР\n");
+        m.Append("10-лог 11-пошук 12-json 13-статистика 14-звіт 0-вихід\nПункт: ");
+        Console.Write(m);
     }
 
-    private static void RemoveStudent()
+    static StudentGroup DefaultGroup()
     {
-        Console.WriteLine("\n--- Видалення ---");
-        Console.Write("Номер залікової: ");
-        var ok = _group.RemoveStudent(ReadRequiredLine());
-        Console.WriteLine(ok ? "Видалено." : "Не знайдено.");
+        var g = new StudentGroup();
+        var s = new Student { RecordBookNumber = "12345678", FullName = "Іваненко Петро Сергійович", DateOfBirth = new(2004, 5, 15) };
+        s.UpdateAverageGrade(85); s.AddLabGrade(1, 90);
+        g.AddStudent(s);
+        return g;
     }
 
-    private static void ShowStudentsWithLabGrades()
+    static void CmdStudent()
+    {
+        if (Io.Ask("1-додати 2-видалити") == "1")
+        {
+            var id = Io.Line("Залікова 8 цифр");
+            Student.ValidateRecordBookNumber(id);
+            if (_g.FindStudent(id) != null) throw new InvalidOperationException("Існує");
+            var s = new Student { RecordBookNumber = id, FullName = Io.Line("ПІБ"), DateOfBirth = Io.Date("Народження dd.MM.yyyy") };
+            s.UpdateAverageGrade(Io.Dbl("Бал", 0, 100));
+            _g.AddStudent(s);
+            Console.WriteLine("Додано.");
+        }
+        else Console.WriteLine(_g.RemoveStudent(Io.Line("Залікова")) ? "Видалено." : "Не знайдено.");
+    }
+
+    static void CmdLabList()
     {
         var sb = new StringBuilder();
-        sb.AppendLine("\n--- Студенти та лабораторні оцінки ---");
+        foreach (var s in _g.Students.OrderBy(x => x.FullName))
+            sb.AppendLine($"{s.FullName}: лаб.сер.={s.GetAverageLabGrade():F1} [{string.Join(",", s.LabGrades.Where(x => x > 0))}]");
+        Console.Write(sb.Length > 0 ? sb : "Порожньо\n");
+    }
 
-        if (_group.GroupSize == 0)
+    static (int r, int c) IoPort()
+    {
+        var r = Io.Int("Ряд 0-15");
+        var c = Io.Int("Кол 0-15");
+        PortMatrix.Validate(r, c);
+        return (r, c);
+    }
+
+    static void CmdPortToggle()
+    {
+        _g.PortMatrix.EnsureInit();
+        var (r, c) = IoPort();
+        var p = _g.PortMatrix.GetPort(r, c);
+        if (Io.Ask("1-відкрити 2-закрити") == "1") { _g.PortMatrix.OpenPort(r, c); _log.Log("OPEN", p.PortNumber, $"{r},{c}"); }
+        else { _g.PortMatrix.ClosePort(r, c); _log.Log("CLOSE", p.PortNumber, $"{r},{c}"); }
+    }
+
+    static void CmdPortWrite()
+    {
+        _g.PortMatrix.EnsureInit();
+        var (r, c) = IoPort();
+        var n = _g.PortMatrix.WriteToPort(r, c, Encoding.UTF8.GetBytes(Io.Line("Текст")));
+        _log.Log("WRITE", r * 16 + c, $"{n} байт");
+        Console.WriteLine($"Записано {n}");
+    }
+
+    static void CmdPortRead()
+    {
+        _g.PortMatrix.EnsureInit();
+        var (r, c) = IoPort();
+        var d = _g.PortMatrix.ReadFromPort(r, c);
+        Console.WriteLine(Encoding.UTF8.GetString(d).TrimEnd('\0'));
+        _log.Log("READ", r * 16 + c, "");
+    }
+
+    static void CmdAssign()
+    {
+        _g.PortMatrix.EnsureInit();
+        var s = _g.FindStudent(Io.Line("Залікова")) ?? throw new InvalidOperationException("Не знайдено");
+        var (r, c) = IoPort();
+        _g.AssignStudentToPort(s, r, c);
+        Console.WriteLine($"Прив'язано ({r},{c})");
+    }
+
+    static void CmdLabSim()
+    {
+        _g.PortMatrix.EnsureInit();
+        var s = _g.FindStudent(Io.Line("Залікова")) ?? throw new InvalidOperationException("Не знайдено");
+        if (!s.HasPort) throw new InvalidOperationException("Прив'яжіть до порту (п.8)");
+        var lab = Io.Int($"ЛР 1-{Student.LabCount}");
+        var gr = (byte)Io.Dbl("Оцінка", 0, 100);
+        s.AddLabGrade(lab, gr);
+        if (!_g.PortMatrix.GetPort(s.PortRow, s.PortCol).IsOpen) _g.PortMatrix.OpenPort(s.PortRow, s.PortCol);
+        _g.PortMatrix.WriteToPort(s.PortRow, s.PortCol, Encoding.UTF8.GetBytes($"LAB{lab}|{gr}"));
+        _log.Log("LAB", s.PortRow * 16 + s.PortCol, $"{s.FullName} ЛР{lab}={gr}");
+        Console.WriteLine($"OK, лаб.сер.={s.GetAverageLabGrade():F2}");
+    }
+
+    static void CmdSearch()
+    {
+        switch (Io.Ask("1-залікова 2-ПІБ 3-порт# 4-пристрій"))
         {
-            sb.AppendLine("Група порожня.");
-            Console.Write(sb.ToString());
-            return;
-        }
-
-        foreach (var s in _group.Students.OrderBy(x => x.FullName))
-        {
-            sb.AppendLine(new string('-', 60));
-            sb.Append("  ").AppendLine(s.FullName);
-            sb.Append("  Залікова: ").AppendLine(s.RecordBookNumber);
-            sb.Append("  Лаб. середній: ").AppendLine(s.GetAverageLabGrade().ToString("F2"));
-            sb.Append("  Оцінки [масив]: ");
-            sb.AppendLine(string.Join(", ",
-                Enumerable.Range(0, Student.LabCount)
-                    .Select(i => s.LabGrades[i] > 0 ? $"ЛР{i + 1}={s.LabGrades[i]}" : null)
-                    .Where(x => x is not null)));
-            sb.Append("  Відсортовано: ").AppendLine(
-                string.Join(", ", s.GetSortedLabGrades().Where(g => g > 0)));
-        }
-
-        Console.Write(sb.ToString());
-    }
-
-    private static void InitializePortMatrix()
-    {
-        _group.PortMatrix.Initialize();
-        _portLogger.LogOperation("INIT", 0, "Матриця портів 16×16 ініціалізована");
-        Console.WriteLine("Матрицю портів 16×16 успішно ініціалізовано.");
-    }
-
-    private static void TogglePort()
-    {
-        _group.PortMatrix.EnsureInitialized();
-        var (row, col) = ReadPortCoordinates();
-        Console.WriteLine("1 — відкрити, 2 — закрити");
-        var action = Console.ReadLine()?.Trim();
-        var port = _group.PortMatrix.GetPort(row, col);
-
-        switch (action)
-        {
-            case "1":
-                _group.PortMatrix.OpenPort(row, col);
-                _portLogger.LogOperation("OPEN", port.PortNumber, $"({row},{col}) {port.DeviceName}");
-                Console.WriteLine($"Порт ({row}, {col}) відкрито.");
-                break;
-            case "2":
-                _group.PortMatrix.ClosePort(row, col);
-                _portLogger.LogOperation("CLOSE", port.PortNumber, $"({row},{col})");
-                Console.WriteLine($"Порт ({row}, {col}) закрито.");
-                break;
-            default:
-                throw new ArgumentException("Невірний вибір.");
-        }
-    }
-
-    private static void WriteToPort()
-    {
-        _group.PortMatrix.EnsureInitialized();
-        var (row, col) = ReadPortCoordinates();
-        Console.Write("Текст для запису в буфер порту: ");
-        var text = ReadRequiredLine();
-        var data = System.Text.Encoding.UTF8.GetBytes(text);
-        var written = _group.PortMatrix.WriteToPort(row, col, data);
-        var port = _group.PortMatrix.GetPort(row, col);
-        _portLogger.LogOperation("WRITE", port.PortNumber, $"{written} байт: {text}");
-        Console.WriteLine($"Записано {written} байт у порт ({row}, {col}).");
-    }
-
-    private static void ReadFromPort()
-    {
-        _group.PortMatrix.EnsureInitialized();
-        var (row, col) = ReadPortCoordinates();
-        var data = _group.PortMatrix.ReadFromPort(row, col);
-        var port = _group.PortMatrix.GetPort(row, col);
-        var text = System.Text.Encoding.UTF8.GetString(data).TrimEnd('\0');
-        _portLogger.LogOperation("READ", port.PortNumber, $"({row},{col})");
-        Console.WriteLine($"Дані з порту ({row}, {col}): «{text}»");
-        Console.WriteLine($"Hex: {BitConverter.ToString(data.Take(16).ToArray())}");
-    }
-
-    private static void ShowPortMatrixState()
-    {
-        _group.PortMatrix.EnsureInitialized();
-        Console.Write(_group.PortMatrix.GetFullMatrixState());
-        Console.WriteLine();
-        Console.Write(_group.PortMatrix.ScanMatrix());
-    }
-
-    private static void AssignStudentToPort()
-    {
-        _group.PortMatrix.EnsureInitialized();
-        Console.Write("Номер залікової студента: ");
-        var student = _group.FindStudent(ReadRequiredLine())
-                      ?? throw new InvalidOperationException("Студента не знайдено.");
-        var (row, col) = ReadPortCoordinates();
-        _group.AssignStudentToPort(student, row, col);
-        var port = _group.PortMatrix.GetPort(row, col);
-        _portLogger.LogOperation("ASSIGN", port.PortNumber,
-            $"Студент {student.FullName} → ({row},{col})");
-        Console.WriteLine($"Студента прив'язано до порту ({row}, {col}).");
-    }
-
-    private static void SimulateLabWork()
-    {
-        _group.PortMatrix.EnsureInitialized();
-        Console.Write("Номер залікової: ");
-        var student = _group.FindStudent(ReadRequiredLine())
-                      ?? throw new InvalidOperationException("Студента не знайдено.");
-
-        if (!student.HasPortAssignment)
-        {
-            throw new InvalidOperationException("Спочатку прив'яжіть студента до порту (п. 8).");
-        }
-
-        Console.Write($"Номер лабораторної (1-{Student.LabCount}): ");
-        var labNum = int.Parse(ReadRequiredLine(), CultureInfo.InvariantCulture);
-
-        Console.Write("Оцінка (0-100): ");
-        var grade = (byte)ReadDouble(0, 100);
-        student.AddLabGrade(labNum, grade);
-
-        var payload = System.Text.Encoding.UTF8.GetBytes(
-            $"LAB{labNum}|{student.RecordBookNumber}|{grade}|{DateTime.Now:O}");
-        var row = student.PortRow;
-        var col = student.PortCol;
-
-        if (!_group.PortMatrix.GetPort(row, col).IsOpen)
-        {
-            _group.PortMatrix.OpenPort(row, col);
-            _portLogger.LogOperation("OPEN", row * 16 + col, "Авто-відкриття для лабораторної");
-        }
-
-        _group.PortMatrix.WriteToPort(row, col, payload);
-        var port = _group.PortMatrix.GetPort(row, col);
-        _portLogger.LogOperation("LAB_SIM", port.PortNumber,
-            $"{student.FullName} — ЛР{labNum}, оцінка {grade}");
-
-        var sb = new StringBuilder();
-        sb.AppendLine("Лабораторну роботу симульовано:");
-        sb.AppendLine($"  Оцінка збережена в LabGrades[{labNum - 1}] = {grade}");
-        sb.AppendLine($"  Дані записано в порт ({row}, {col})");
-        sb.Append("  Середній бал лабораторних: ").AppendLine(student.GetAverageLabGrade().ToString("F2"));
-        Console.Write(sb.ToString());
-    }
-
-    private static void ViewPortLog()
-    {
-        Console.WriteLine("\n--- Лог портів ---");
-        Console.Write(_portLogger.GetFullLog());
-        Console.WriteLine();
-        Console.Write("Зберегти лог у файл port_log.txt? (y/n): ");
-        if (Console.ReadLine()?.Trim().ToLowerInvariant() == "y")
-        {
-            _portLogger.SaveLogToFile();
-            Console.WriteLine("Збережено: port_log.txt");
-        }
-    }
-
-    private static void SearchMenu()
-    {
-        Console.WriteLine("\n1 — студент за заліковою");
-        Console.WriteLine("2 — студент за ПІБ");
-        Console.WriteLine("3 — порт за номером");
-        Console.WriteLine("4 — відкриті порти за назвою пристрою");
-        Console.Write("Оберіть: ");
-
-        switch (Console.ReadLine()?.Trim())
-        {
-            case "1":
-                Console.Write("Залікова: ");
-                var byRecord = _group.FindStudent(ReadRequiredLine());
-                if (byRecord is null)
-                {
-                    Console.WriteLine("Не знайдено.");
-                }
-                else
-                {
-                    byRecord.ShowDetailedInfo();
-                }
-
-                break;
-            case "2":
-                Console.Write("ПІБ (частковий): ");
-                var found = _group.FindStudent(ReadRequiredLine(), exactMatch: false);
-                if (found is null)
-                {
-                    Console.WriteLine("Не знайдено.");
-                }
-                else
-                {
-                    found.ShowDetailedInfo();
-                }
-
-                break;
+            case "1": (_g.FindStudent(Io.Line("Залікова")) ?? throw new()).ShowDetailedInfo(); break;
+            case "2": (_g.FindStudent(Io.Line("ПІБ"), false) ?? throw new InvalidOperationException("Не знайдено")).ShowDetailedInfo(); break;
             case "3":
-                _group.PortMatrix.EnsureInitialized();
-                Console.Write("Номер порту (0-255): ");
-                var num = int.Parse(ReadRequiredLine(), CultureInfo.InvariantCulture);
-                var port = _group.PortMatrix.FindPortByNumber(num);
-                if (port is null)
-                {
-                    Console.WriteLine("Порт не знайдено.");
-                }
-                else
-                {
-                    var sb = new StringBuilder();
-                    sb.AppendLine($"Порт #{port.PortNumber}: {port.DeviceName}");
-                    sb.Append("Статус: ").AppendLine(port.IsOpen ? "відкритий" : "закритий");
-                    Console.Write(sb.ToString());
-                }
-
+                _g.PortMatrix.EnsureInit();
+                var p = _g.PortMatrix.FindPortByNumber(Io.Int("Порт 0-255"));
+                Console.WriteLine(p is null ? "Немає" : $"#{p.PortNumber} {p.DeviceName} {(p.IsOpen ? "відкр." : "закр.")}");
                 break;
             case "4":
-                _group.PortMatrix.EnsureInitialized();
-                Console.Write("Частина назви пристрою: ");
-                var query = ReadRequiredLine();
-                var matches = _group.PortMatrix.FindOpenPortsByDevice(query);
-                var result = new StringBuilder();
-                result.AppendLine($"Знайдено відкритих портів: {matches.Count}");
-                foreach (var (row, col, p) in matches)
-                {
-                    result.Append("  (").Append(row).Append(',').Append(col).Append(") #")
-                        .Append(p.PortNumber).Append(" — ").AppendLine(p.DeviceName);
-                }
-
-                Console.Write(result.Length > 0 ? result.ToString() : "Нічого не знайдено.\n");
+                _g.PortMatrix.EnsureInit();
+                foreach (var (r, c, port) in _g.PortMatrix.FindOpenPortsByDevice(Io.Line("Назва")))
+                    Console.WriteLine($"({r},{c}) #{port.PortNumber} {port.DeviceName}");
                 break;
-            default:
-                throw new ArgumentException("Невірний пункт.");
         }
     }
 
-    private static void SaveLoadMenu()
+    static void CmdSaveLoad()
     {
-        Console.WriteLine("1 — зберегти, 2 — завантажити");
-        Console.Write("Оберіть: ");
-        var choice = Console.ReadLine()?.Trim();
-        Console.Write($"Шлях (Enter — {DefaultDataFile}): ");
-        var path = Console.ReadLine()?.Trim();
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            path = DefaultDataFile;
-        }
-
-        switch (choice)
-        {
-            case "1":
-                _group.SaveToFile(path);
-                _portLogger.LogOperation("SAVE", 0, path);
-                Console.WriteLine($"Збережено: {Path.GetFullPath(path)}");
-                break;
-            case "2":
-                _group = StudentGroup.LoadFromFile(path);
-                _portLogger.LogOperation("LOAD", 0, path);
-                Console.WriteLine($"Завантажено групу «{_group.Name}» ({_group.GroupSize} студентів).");
-                break;
-            default:
-                throw new ArgumentException("Невірний вибір.");
-        }
+        var path = Io.Line($"Файл (Enter={DataFile})");
+        if (string.IsNullOrWhiteSpace(path)) path = DataFile;
+        if (Io.Ask("1-зберегти 2-завантажити") == "1") { _g.SaveToFile(path); Console.WriteLine("OK " + Path.GetFullPath(path)); }
+        else { _g = StudentGroup.LoadFromFile(path); Console.WriteLine($"OK {_g.GroupSize} студ."); }
     }
 
-    private static void ShowExtendedStatistics()
+    static void CmdStats()
     {
-        _group.ShowStatistics();
-
-        var openStudents = _group.GetStudentsByPortStatus(isOpen: true);
-        var sb = new StringBuilder();
-        sb.AppendLine("\nСтуденти на відкритих портах:");
-        if (openStudents.Count == 0)
-        {
-            sb.AppendLine("  (немає)");
-        }
-        else
-        {
-            foreach (var s in openStudents)
-            {
-                sb.Append("  • ").Append(s.FullName);
-                sb.Append(" — порт (").Append(s.PortRow).Append(',').Append(s.PortCol).AppendLine(")");
-            }
-        }
-
-        Console.Write(sb.ToString());
+        _g.ShowStatistics();
+        foreach (var s in _g.GetStudentsByPortStatus(true))
+            Console.WriteLine($"  {s.FullName} → ({s.PortRow},{s.PortCol})");
     }
+}
 
-    private static void GenerateLargeReportMenu()
-    {
-        Console.Write("Кількість записів (Enter — 120): ");
-        var input = Console.ReadLine()?.Trim();
-        var count = string.IsNullOrWhiteSpace(input) ? 120 : int.Parse(input, CultureInfo.InvariantCulture);
-        var report = _portLogger.GenerateLargeReport(count);
-        Console.WriteLine(report[..Math.Min(report.Length, 2000)]);
-        if (report.Length > 2000)
-        {
-            Console.WriteLine($"... (усього {report.Length} символів, повний звіт у файлі)");
-        }
-
-        _portLogger.SaveLargeReportToFile("large_report.txt", count);
-        Console.WriteLine("Файл large_report.txt створено.");
-    }
-
-    private static (int Row, int Col) ReadPortCoordinates()
-    {
-        Console.Write("Ряд (0-15): ");
-        var row = int.Parse(ReadRequiredLine(), CultureInfo.InvariantCulture);
-        Console.Write("Колонка (0-15): ");
-        var col = int.Parse(ReadRequiredLine(), CultureInfo.InvariantCulture);
-        PortMatrix.ValidateCoordinates(row, col);
-        return (row, col);
-    }
-
-    private static string ReadRequiredLine()
-    {
-        var line = Console.ReadLine()?.Trim();
-        if (string.IsNullOrWhiteSpace(line))
-        {
-            throw new ArgumentException("Поле не може бути порожнім.");
-        }
-
-        return line;
-    }
-
-    private static double ReadDouble(double min, double max)
-    {
-        var input = ReadRequiredLine();
-        if (!double.TryParse(input.Replace(',', '.'),
-                NumberStyles.Any,
-                CultureInfo.InvariantCulture,
-                out var value) || value < min || value > max)
-        {
-            throw new ArgumentException($"Введіть число від {min} до {max}.");
-        }
-
-        return value;
-    }
-
-    private static DateTime ReadDate(string prompt)
-    {
-        Console.Write(prompt);
-        return ParseDate(ReadRequiredLine());
-    }
-
-    private static DateTime? ReadOptionalDate(string prompt)
-    {
-        Console.Write(prompt);
-        var input = Console.ReadLine()?.Trim();
-        return string.IsNullOrWhiteSpace(input) ? null : ParseDate(input);
-    }
-
-    private static DateTime ParseDate(string input)
-    {
-        if (!DateTime.TryParseExact(input, "dd.MM.yyyy",
-                CultureInfo.InvariantCulture,
-                DateTimeStyles.None,
-                out var date))
-        {
-            throw new ArgumentException("Формат дати: dd.MM.yyyy.");
-        }
-
-        return date;
-    }
+static class Io
+{
+    public static string Line(string p) { Console.Write(p + ": "); return Read() ?? throw new ArgumentException("Порожньо"); }
+    public static string Ask(string p) { Console.Write(p + ": "); return Console.ReadLine()?.Trim() ?? ""; }
+    public static int Int(string p, int def = 0) { Console.Write(p + ": "); var s = Console.ReadLine()?.Trim(); return string.IsNullOrEmpty(s) ? def : int.Parse(s); }
+    public static double Dbl(string p, double a, double b) { var v = double.Parse(Line(p).Replace(',', '.'), CultureInfo.InvariantCulture); if (v < a || v > b) throw new ArgumentException(); return v; }
+    public static DateTime Date(string p) => DateTime.ParseExact(Line(p), "dd.MM.yyyy", CultureInfo.InvariantCulture);
+    static string Read() { var s = Console.ReadLine()?.Trim(); return string.IsNullOrWhiteSpace(s) ? null! : s; }
 }

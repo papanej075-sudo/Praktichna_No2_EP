@@ -1,96 +1,45 @@
 namespace StudentLabSystem.Ports;
 
-/// <summary>
-/// Симуляція порту вводу/виводу з буфером 64 байти.
-/// </summary>
+public class PortException(string message, int? row = null, int? col = null) : Exception(message)
+{
+    public int? Row { get; } = row;
+    public int? Col { get; } = col;
+}
+
 public class Port : ICloneable
 {
     public const int BufferSize = 64;
-
     public int PortNumber { get; }
-    public byte[] DataBuffer { get; }
+    public byte[] DataBuffer { get; } = new byte[BufferSize];
     public bool IsOpen { get; private set; }
     public string DeviceName { get; }
 
-    public Port(int portNumber, string deviceName)
+    public Port(int num, string device)
     {
-        if (portNumber < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(portNumber));
-        }
-
-        if (string.IsNullOrWhiteSpace(deviceName))
-        {
-            throw new ArgumentException("Назва пристрою не може бути порожньою.", nameof(deviceName));
-        }
-
-        PortNumber = portNumber;
-        DeviceName = deviceName.Trim();
-        DataBuffer = new byte[BufferSize];
-        IsOpen = false;
+        PortNumber = num;
+        DeviceName = device.Trim();
     }
 
-    public void Open()
+    public void Open() { IsOpen = true; Array.Clear(DataBuffer); }
+    public void Close() => IsOpen = false;
+
+    public int Write(byte[] data, int off = 0)
     {
-        if (IsOpen)
-        {
-            return;
-        }
-
-        IsOpen = true;
-        Array.Clear(DataBuffer, 0, DataBuffer.Length);
-    }
-
-    public void Close()
-    {
-        IsOpen = false;
-    }
-
-    public int Write(byte[] data, int offset = 0)
-    {
-        if (!IsOpen)
-        {
-            throw new InvalidOperationException($"Порт {PortNumber} закритий.");
-        }
-
-        ArgumentNullException.ThrowIfNull(data);
-
-        var bytesToWrite = Math.Min(data.Length - offset, BufferSize);
-        if (bytesToWrite <= 0)
-        {
-            return 0;
-        }
-
-        Array.Copy(data, offset, DataBuffer, 0, bytesToWrite);
-        return bytesToWrite;
+        if (!IsOpen) throw new InvalidOperationException("Порт закритий.");
+        var n = Math.Min(data.Length - off, BufferSize);
+        if (n > 0) Array.Copy(data, off, DataBuffer, 0, n);
+        return n;
     }
 
     public byte[] Read(int count = BufferSize)
     {
-        if (!IsOpen)
-        {
-            throw new InvalidOperationException($"Порт {PortNumber} закритий.");
-        }
-
+        if (!IsOpen) throw new InvalidOperationException("Порт закритий.");
         count = Math.Clamp(count, 0, BufferSize);
-        var result = new byte[count];
-        Array.Copy(DataBuffer, result, count);
-        return result;
+        var r = new byte[count];
+        Array.Copy(DataBuffer, r, count);
+        return r;
     }
 
-    public object Clone()
-    {
-        var clone = new Port(PortNumber, DeviceName);
-        clone.RestoreState(IsOpen, DataBuffer);
-        return clone;
-    }
-
-    internal void RestoreState(bool isOpen, byte[]? buffer)
-    {
-        IsOpen = isOpen;
-        if (buffer is not null && buffer.Length == BufferSize)
-        {
-            Array.Copy(buffer, DataBuffer, BufferSize);
-        }
-    }
+    public object Clone() { var p = new Port(PortNumber, DeviceName); p.Restore(IsOpen, DataBuffer); return p; }
+    internal void Restore(bool open, byte[]? buf) { IsOpen = open; if (buf?.Length == BufferSize) Array.Copy(buf, DataBuffer, BufferSize); }
 }
